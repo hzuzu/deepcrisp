@@ -1,5 +1,9 @@
 __pycache__/
 *.pyc
+*.pyo
+.nextflow/
+.nextflow.log*
+work/
 results/
 logs/
 .DS_Store

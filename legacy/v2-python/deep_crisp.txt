@@ -1,0 +1,9 @@
+ [DeepCrisp]
+#DNA: highlight nucleotide types
+#symbols =>  color                #comment
+.        ->  dark-gray            #wildcard/mismatch
+Aa       =>  green		          #adenosine
+Cc       =>  blue 	              #cytosine
+Gg       =>  black                #guanine
+Tt       =>  red	                 #thymine
+Uu       =>  dull-blue            #uracil

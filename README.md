@@ -1,140 +1,194 @@
+# DeepCrisp Analysis Pipeline (v3.0.0)
 
-# DeepCrisp: A pipeline for demultiplexing pooled amplicons modified by the CRISPR-Cas system.
-This is a pipeline for analyzing Deep sequenced Crispr data.
-It was built for a genome-engineering service, for CRISPR amplicon data sequenced on Illumina NextSeq 2000, MiSeq i100 or Element AVITI.
+![Version](https://img.shields.io/badge/version-3.0.0-blue)
+![Nextflow](https://img.shields.io/badge/nextflow-25.04.2-brightgreen)
+![Python](https://img.shields.io/badge/python-3.12-blue)
+![HPC](https://img.shields.io/badge/HPC-SLURM-orange)
+![Platform](https://img.shields.io/badge/platform-linux-lightgrey)
 
-It also includes [CRIS.py](https://github.com/patrickc01/CRIS.py), adapted for parallel use by Ning and later by Huzaifa Hassan.
+Nextflow DSL2 pipeline for CRISPR amplicon (targeted deep) sequencing. Given amplicon reads from genome-editing experiments, it merges and trims read pairs, aligns them to each reference amplicon, collapses identical sequences, builds multiple-sequence-alignment visualizations of the top editing outcomes, and optionally quantifies indels with CRISpy. It can also run unattended: an hourly checker finds new MiSeq runs, looks them up in LIMS, copies the FASTQs and launches the analysis.
 
-v2 is kept here for reference; v3 (Nextflow) replaces it. Site settings (paths, LIMS address and token, SLURM options) are read from environment variables; see `config.py`.
+v3 is a Nextflow port of the v2 Python pipeline, which is kept in [`legacy/v2-python/`](legacy/v2-python/) (tag `v2.0`).
 
-## Getting started
-This pipeline was developed using python 2.7 and has been updated to run on python 3.7
-You will need:
-1. Python packages mentioned below.
-2. NGS tools mentioned below.
+![DeepCrisp workflow](docs/workflow.png)
 
+---
 
-## Dependencies:
-### Python packages:
-* subprocess
-* os
-* shutil
-* pandas
-* argparse
+## Table of Contents
 
-### NGS Tools
-* FASTX-Toolkit
-* Bowtie 2
-* Cutadapt
-* SAMtools
-* BamTools 
-* seqtk
-* Clustal Omega
-* MView
+1. [Requirements](#requirements)
+2. [Configuration](#configuration)
+3. [Usage](#usage)
+4. [Parameters](#parameters)
+5. [Inputs](#inputs)
+6. [Architecture](#architecture)
+7. [Project Structure](#project-structure)
+8. [Outputs](#outputs)
+9. [Credits](#credits)
+10. [License](#license)
 
+---
 
-On an HPC system these can be wrapped into an environment module, e.g. `deepcrisp/1.0`:
+## Requirements
+
+- Nextflow ≥ 25.04
+- SLURM cluster (the `local` and `test` profiles run without one)
+- Tools: flash, cutadapt, bowtie2, samtools, seqtk, fastx_toolkit, clustalo, mview. By default the alignment and visualization steps load them from an environment module (`--module_name`, default `deepcrisp/1.0`).
+- Python 3 with pandas and requests. Point `--conda_env` at a conda environment, or have them on `PATH`.
+
+---
+
+## Configuration
+
+Nothing site-specific is hard-coded. Set what you need on the command line, in a custom config (`-c site.config`), or in the environment.
+
+**LIMS (optional).** Only needed when the pipeline should look up the FASTQ folder, submission sheet or machine type for you:
 
 ```bash
-ml deepcrisp/1.0
+export LIMS_URL="https://lims.example.org/api/ngs"   # base URL of the NGS REST API
+export LIMS_API_TOKEN="..."                          # never commit this
+# export LIMS_TOKEN_HEADER="x-zan-apitoken"          # header name, if different
 ```
+
+If you pass `--fastq_dir`, `--submission_sheet` and `--machine` with `--run_copy false`, LIMS is never contacted.
+
+**Example `site.config`:**
+
+```groovy
+params {
+    results_root                = "/data/deepcrisp/results"
+    submission_sheet_search_dir = "/data/deepcrisp/submissions"
+    crispy_reference_sheet      = "/data/deepcrisp/crispy_reference_sheet.csv"
+    miseq_root                  = "/instruments/miseq"
+    conda_env                   = "/opt/conda/envs/deepcrisp"
+    notify_email                = "you@example.org"
+}
+```
+
+---
 
 ## Usage
 
-**To run it in interactive mode**
-
-``` bash
-python deep_crisp_V2.0.py -f <flowcell_id> -s <submission_sheet> -o <output_directory> -n <num_proc>
-
-Script to analyze Targeted Deep-Seq data
-
-Required arguments:
-  -f , --flowcell       LIMS flow Cell ID
-  -s , --submission_sheet
-                        Path of Deep seq submission sheet in csv format
-  -o , --output_dir     Path to the output results directory
-
-Optional Arguments:
-  -h, --help            show this help message and exit
-  -n NUM_PROC, --num_proc NUM_PROC
-                        Number of processors to use (default: 40)
-  -d FASTQ_DIR, --fastq_dir FASTQ_DIR
-                        path to fastq directory
-  -t , --machine        machine type [NextSeq_2000 or AVITI]
-
-Example usage: python deep_crisp_V2.0.py  -f AAFHN7FM5 -s deep_seq.csv -o results/ -n 20
-
-```
-
-**To run it in HPC cluster**
-
+Only `--order_id` (the sequencing order ID) and `--flowcell` are required.
 
 ```bash
-python run_deepcrisp.py --help
-usage:
- python run_deepcrisp.py -m <order ID> -s <submission sheet> -o <output directory>
+# FASTQs already on disk, no LIMS
+nextflow run main.nf -c site.config \
+  --order_id         ORDER-XXXX \
+  --flowcell         SCXXXXXXX \
+  --run_copy         false \
+  --fastq_dir        /path/to/fastqs \
+  --submission_sheet /path/to/DeepSeqSubmission_ORDER-XXXX.csv \
+  --machine          MiSeq
 
-Trigger script to run deepcrisp on a SLURM cluster
+# New MiSeq run: copy FASTQs, then analyze (LIMS resolves the rest)
+nextflow run main.nf -c site.config --order_id ORDER-XXXX --flowcell SCXXXXXXX
 
-Required arguments:
-  -m ORDER_ID, --order_id ORDER_ID
-                        LIMS order ID
-
-Optional Arguments:
-  -h, --help            show this help message and exit
-  -s SUBMISSION_SHEET, --submission_sheet SUBMISSION_SHEET
-                        Path of Deep seq submission sheet in csv format
-  -o OUTPUT_DIR, --output_dir OUTPUT_DIR
-                        Path to the output results directory
-  -d FASTQ_DIR, --fastq_dir FASTQ_DIR
-                        path to fastq directory
-  -t , --machine        machine type [NextSeq or AVITI]
-
+# Resume a failed run
+nextflow run main.nf -c site.config -resume [original params]
 ```
 
+See [HOW_TO_RUN.md](HOW_TO_RUN.md) for every run mode, common issues and troubleshooting.
 
-## Results
-The analysis results will be in user specified output directory or 'results_DeepCrisp' folder. <br />
-The files are named based on the column 'Sample Name' in the DeepSeqSubmission.csv submission sheet.<br /> <br />
+---
 
-Files:
-* Alignment_summary.csv : A summary of Alignments of each amplicion to the well's fastq file
+## Parameters
 
-Folders in output directory:<br />
-* fastqfiles -> Fastq files of reads aligned to amplicons.
-* flash -> Results of Flash (Merging pared reads).
-* top_10Sequences -> The top 10 most abundant sequences based on the number of occurrence in the sample. The reference amplicon sequence has been included for visualization purpose.
-* MSA_ClustalO -> Results of Clustal Omega (Multiple sequence Alignment tool) from the top 10 sequences in each sample.
-* MSA_Visualization -> Results of Mview (Multiple sequencing alignment visualization tools) from Clustal Omega
+| Parameter | Default | Description |
+|---|---|---|
+| `--order_id` | **required** | Sequencing order ID |
+| `--flowcell` | **required** | Flowcell ID |
+| `--run_copy` | `true` | Copy FASTQs from the instrument before analysis |
+| `--fcpath` | auto | Instrument run folder; searched for under `--miseq_root` |
+| `--miseq_root` | — | Instrument output folder (needed only to auto-find `--fcpath`) |
+| `--nanalysis_path` | from LIMS | FASTQ copy destination |
+| `--fastq_dir` | from LIMS | FASTQ folder (analysis-only mode) |
+| `--submission_sheet` | auto | Submission CSV; searched for in `--submission_sheet_search_dir` |
+| `--submission_sheet_search_dir` | — | Folder holding `DeepSeqSubmission_*{order_id}*.csv` files |
+| `--machine` | from LIMS | `MiSeq` \| `NextSeq_2000` \| `AVITI` |
+| `--results_root` | `./results` | Parent folder for per-run outputs |
+| `--output_dir` | `{results_root}/{order_id}_{flowcell}/Data` | Output folder for this run |
+| `--run_crispy` | `true` | Run CRISpy indel analysis |
+| `--crispy_reference_sheet` | — | CRISpy guide/amplicon definitions; CRISpy is skipped when unset |
+| `--module_name` | `deepcrisp/1.0` | Environment module for the alignment/MSA tools |
+| `--conda_env` | — | Conda environment for the Python steps |
+| `--account` | — | SLURM account |
+| `--notify_email` | — | Addresses for start/finish emails |
+| `--nf_log_dir` | — | Folder to archive `.nextflow.log` after each run |
+| `--orders_done_file` | — | File that records each finished order |
+| `--report_link_prefix` | — | URL prefix for file links in the HTML report (default: relative links) |
 
+---
 
-### Updates
-* 03/19/2025
-  * inlcuded miseq i100 as a machine type
-* 03/01/2024:
-  * Added a check to pick only project type 'Targeted Deep Sequencing.' from lims. 
-  * The merging of paired reads to single read now considers only innies. The outies are ignored.
-  * •	To align the 20bp trimmed reads to amplicons, the minimum distance threshold between the aligned pairs has been set to (reference amplicon length -100bp) and the maximum distance threshold has been increased to (reference amplicon length +100bp) from the bowtie2's default 500 bp setting.
-  * Additional summary files have been added to the output directory:
-    * PairMerge.flash_summary.csv : The summary of Flash (Merging paired reads).
-    * Alignment.bowtie2_summary.csv : The alignment statistics of 20bp trimmed reads to reference amplicons.
-    * fastq.readCounts_summary.csv : The summary of reads counts returned in fastq format at the end for each amplicon.
-    * <flowcell_id>_deep_crisp.Merged_summary.csv : The merged summary of all the above mentioned files. 
+## Inputs
 
-* 02/19/2024:
-  * The pipeline now automatically picks the machine type to parse the machine specific fastq files.
-  * -t, --machine optional argument has been added to override the machine type. 
+**Submission sheet** (CSV), one row per amplicon. Required columns: `Well`, `Sample_Name`, `ref_seq` (plus `ID` for CRISpy). Each (`Well`, `Sample_Name`) pair must be unique.
 
-* 07/30/2025
-  * Sample sheet input was changed to take columns by name instead of column order/number.
-  * Additional script to generated a CRISPY sample sheet to run assays present in deepcrisp sample sheet. 
-  * Cris.py script was edited:
-    * Multiple sequences per assay are now supported.
-    * The script now takes a sample sheet as input to parse the assay names and sequences.
-    * Named arguments for sample sheet, fastq directory and output directory were added.
+**FASTQs**, paired-end, named by well. `MiSeq` / `NextSeq_2000` use `_R1_001.fastq[.gz]`; `AVITI` uses `_R1.fastq[.gz]`.
 
-  
+---
+
+## Architecture
+
+- **`main.nf`** validates inputs, resolves `--fcpath`, sends optional notification emails and calls the `DEEP_CRISP` workflow.
+- **`LIMS_RESOLVE`** runs on the local executor (a few fast HTTP calls) and writes `{flowcell, machine, fastq_dir, submission_sheet}` as JSON. Values you pass yourself are used as-is.
+- **Two paths.** With `--run_copy true`, `COPY_FASTQS` must finish before analysis starts. With `--run_copy false`, FASTQs are read in place.
+- **Channel design.** `BOWTIE_ALIGN` and `EXTRACT_MAPPED_READS` use `.combine(by: …)` rather than `.join()`, so one index or merged FASTQ fans out to every amplicon in a well. A `.join()` would silently drop all but the first. The FASTQ channel is filtered to the wells in the submission sheet before processing.
+- **`scripts/checker.py`** is the unattended trigger. Hourly, it looks for `Analysis/N/CopyComplete.txt` (written after BCLConvert finishes, not the earlier root-level file), asks LIMS for the order type, and launches the pipeline for "Targeted Deep Seq" orders. Flowcells already in its log are skipped. All of its settings come from environment variables (see the script header).
+
+---
+
+## Project Structure
+
+```
+.
+├── main.nf                        # Entry point: validation, email, channel setup
+├── nextflow.config                # Params, SLURM executor, resource labels, profiles
+├── workflows/
+│   └── deep_crisp.nf              # Main workflow (14 stages)
+├── modules/                       # One process per .nf file
+├── bin/                           # Python helpers (on the Nextflow PATH)
+│   ├── lims_resolver.py           # LIMS API → resolved JSON
+│   ├── lims_.py                   # LIMS HTTP helpers (reads LIMS_URL / LIMS_API_TOKEN)
+│   ├── find_fastq_files.py        # Machine-aware FASTQ discovery
+│   ├── parse_submission_sheet.py  # Submission CSV → amplicon rows
+│   ├── merge_summaries.py         # FLASH / Bowtie2 / read-count logs → merged CSV
+│   ├── generate_report.py         # HTML summary report
+│   ├── crispy_sheet.py            # CRISpy samplesheet builder
+│   └── CRISpy.modified_parallel_HH.py  # CRISpy indel analysis (adapted, see Credits)
+├── assets/deep_crisp.txt          # mview colour map
+├── scripts/checker.py             # Hourly cron trigger
+└── docs/                          # Workflow diagram and the script that draws it
+```
+
+---
+
+## Outputs
+
+Written to `{results_root}/{order_id}_{flowcell}/Data/`:
+
+| Output | Path |
+|---|---|
+| Merged summary | `{flowcell}_deep_crisp.Merged_summary.csv` |
+| HTML report | `{flowcell}_deep_crisp_report.html` |
+| Combined tool log | `{flowcell}_deep_crisp.log` |
+| Alignment views | `top_10_Visualization/` |
+| CRISpy results | `crispy_results/` |
+| Mapped reads | `fastq/` |
+| Nextflow reports | `working_temp/execution_reports/` |
+
+---
+
+## Credits
+
+Written and maintained by Huzaifa Hassan, with contributions to the v2 Python pipeline from Madelaine.
+
+`bin/CRISpy.modified_parallel_HH.py` is adapted from [CRIS.py](https://github.com/patrickc01/CRIS.py) (Connelly & Pruett-Miller, *Sci Rep* 2019), via a parallel version by Ning.
+
+---
 
 ## License
 
-Copyright (C) 2019–2026 Huzaifa Hassan. Released under the [GNU General Public License v3.0](LICENSE). CRIS.py, which `CRISpy.modified_parallel_HH.py` is adapted from, is also GPL-3.0.
+Copyright (C) 2019–2026 Huzaifa Hassan.
+
+DeepCrisp is free software released under the [GNU General Public License v3.0](LICENSE). CRIS.py, which `bin/CRISpy.modified_parallel_HH.py` is adapted from, is also GPL-3.0.
