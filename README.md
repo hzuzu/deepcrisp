@@ -183,7 +183,7 @@ Written to `{results_root}/{order_id}_{flowcell}/Data/`:
 
 ## Credits
 
-Written and maintained by Huzaifa Hassan, with contributions to the v2 Python pipeline from Madelaine.
+Written and maintained by Huzaifa Hassan. Thanks to Madelaine for ideas that shaped the v2 Python pipeline.
 
 `bin/CRISpy.modified_parallel_HH.py` is adapted from [CRIS.py](https://github.com/patrickc01/CRIS.py) (Connelly & Pruett-Miller, *Sci Rep* 2019), via a parallel version by Ning.
 
