@@ -10,6 +10,8 @@ Nextflow DSL2 pipeline for CRISPR amplicon (targeted deep) sequencing. Given amp
 
 v3 is a Nextflow port of the v2 Python pipeline, which is kept in [`legacy/v2-python/`](legacy/v2-python/) (tag `v2.0`).
 
+> **Note:** DeepCrisp is an internal pipeline of the Stowers Institute for Medical Research. This repository is a cleaned-up copy: institute-specific paths, servers, credentials and contacts have been removed or turned into settings. Running it elsewhere will need some modification (for example the LIMS integration, file and folder layout, and HPC setup). For help adapting it, contact the author by [opening an issue](https://github.com/hzuzu/deepcrisp/issues).
+
 ![DeepCrisp workflow](docs/workflow.png)
 
 ---

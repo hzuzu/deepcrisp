@@ -5,6 +5,8 @@ It was built for a genome-engineering service, for CRISPR amplicon data sequence
 
 It also includes [CRIS.py](https://github.com/patrickc01/CRIS.py), adapted for parallel use by Ning and later by Huzaifa Hassan.
 
+> **Note:** DeepCrisp is an internal pipeline of the Stowers Institute for Medical Research. This repository is a cleaned-up copy: institute-specific paths, servers, credentials and contacts have been removed or turned into settings. Running it elsewhere will need some modification (for example the LIMS integration, file and folder layout, and HPC setup). For help adapting it, contact the author by [opening an issue](https://github.com/hzuzu/deepcrisp/issues).
+
 v2 is kept here for reference; v3 (Nextflow) replaces it. Site settings (paths, LIMS address and token, SLURM options) are read from environment variables; see `config.py`.
 
 ## Getting started
